@@ -65,6 +65,9 @@ pub struct Facts {
     pub projects: Vec<String>,
     /// Each other agent a person may choose for a task (`agent.kinds`), with what it can reach, in words.
     pub choices: Vec<String>,
+    /// Structured entries of [`Facts::choices`], kept by [`Facts::with_choices`] for `covers`; not written by
+    /// `to_json` and not part of the text.
+    chosen: BTreeMap<(String, String), Choice>,
     /// What new work runs as when nobody chooses (`agent.default`), when it is one of [`Facts::choices`]: that line.
     /// None when new work runs as the agent program's own account. It changes what the text says, not what an
     /// agent can reach (each account offered is in `choices` either way), so it is not weighed in `covers`: picking
@@ -237,6 +240,7 @@ impl Facts {
             rules: rules_facts(&agent.rules),
             projects: vec![],
             choices: vec![],
+            chosen: BTreeMap::new(),
             new_work: None,
             mcp: vec![],
             mcp_users: BTreeMap::new(),
@@ -346,10 +350,28 @@ impl Facts {
 
     /// With the other agents a person may choose for a task: one line each, by kind and project.
     pub fn with_choices(mut self, choices: &crate::settings::TaskAgents) -> Facts {
-        self.choices = choices
+        self.chosen = choices
             .iter()
-            .map(|((dir, _), agent)| choice_line(dir, agent))
+            .map(|((dir, id), a)| {
+                let c = Choice {
+                    entry_id: a.id.clone(),
+                    kind: a.kind,
+                    program: a.program_named.clone(),
+                    args: args_given(a),
+                    sign_in: a.login_file.clone().filter(|f| f.exists()),
+                    server: a.server.clone(),
+                    egress: a.egress.clone(),
+                    hermes: a.hermes.as_ref().map(|h| h.folders.clone()),
+                    pi: a
+                        .pi
+                        .as_ref()
+                        .map(|p| (p.adapter.clone(), p.runtime.clone(), p.folders.clone())),
+                    line: choice_line(dir, a),
+                };
+                ((dir.clone(), id.clone()), c)
+            })
             .collect();
+        self.choices = self.chosen.values().map(|c| c.line.clone()).collect();
         self
     }
 
@@ -558,6 +580,68 @@ fn reach_within(then: &Value, now: &Value) -> bool {
         && rules_within(&then["rules"], &now["rules"])
 }
 
+/// What [`choice_line`] says of one `agent.kinds` entry, kept for field-by-field comparison in `covers`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Choice {
+    entry_id: String,
+    kind: AgentKind,
+    program: PathBuf,
+    args: Option<Vec<String>>,
+    sign_in: Option<PathBuf>,
+    server: Option<agent::server::ModelServer>,
+    egress: Vec<(String, u16)>,
+    hermes: Option<Vec<PathBuf>>,
+    pi: Option<(PathBuf, PathBuf, Vec<PathBuf>)>,
+    line: String,
+}
+
+impl Choice {
+    /// Everything `choice_line` says matches `every`, except that `self`'s network list may hold fewer places.
+    fn same_except_fewer_places(&self, every: &Choice) -> bool {
+        self.entry_id == every.entry_id
+            && self.kind == every.kind
+            && self.program == every.program
+            && self.args == every.args
+            && self.sign_in == every.sign_in
+            && self.server == every.server
+            && self.hermes == every.hermes
+            && self.pi == every.pi
+            && self.egress.iter().all(|p| every.egress.contains(p))
+    }
+}
+
+/// Each `agent.kinds` entry now is in `then` word for word, or in a project without own settings in `then`
+/// matching the accepted no-place entry of the same id in everything but a network list with fewer places.
+fn choices_within(then: &Value, now: &Facts) -> bool {
+    let chosen_then: Vec<&str> = then
+        .get("choices")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let was = then.get("each_project").and_then(Value::as_object);
+    let project_covered = |dir: &str, id: &String, c: &Choice| {
+        if dir.is_empty() || was.is_none_or(|w| w.contains_key(dir)) {
+            return false;
+        }
+        now.chosen
+            .get(&(String::new(), id.clone()))
+            .is_some_and(|e| {
+                chosen_then.contains(&e.line.as_str()) && c.same_except_fewer_places(e)
+            })
+    };
+    now.choices.iter().all(|line| {
+        let matches: Vec<_> = now.chosen.iter().filter(|(_, c)| c.line == *line).collect();
+        if matches.is_empty() {
+            return chosen_then.contains(&line.as_str());
+        }
+        let exact = chosen_then.iter().filter(|t| **t == line.as_str()).count();
+        exact >= matches.len()
+            || matches
+                .into_iter()
+                .all(|((dir, id), c)| project_covered(dir, id, c))
+    })
+}
+
 /// Does an acceptance of the facts `then` (as `to_json` wrote them) cover the facts `now`? It does when no agent, of
 /// any project, can do more now than it could then: a change that only takes away needs no new acceptance.
 pub fn covers(then: &Value, now: &Facts) -> bool {
@@ -568,18 +652,9 @@ pub fn covers(then: &Value, now: &Facts) -> bool {
     if !no_sandbox_within(then.get("no_sandbox"), now) {
         return false;
     }
-    // Each agent a task may choose now (`agent.kinds`), with what it reaches, was offered as it is when accepted: a new
-    // one, or one that reaches more, asks again. One taken away needs nothing.
-    let chosen_then: Vec<&Value> = then
-        .get("choices")
-        .and_then(Value::as_array)
-        .map(|a| a.iter().collect())
-        .unwrap_or_default();
-    if !now
-        .choices
-        .iter()
-        .all(|line| chosen_then.iter().any(|c| c.as_str() == Some(line)))
-    {
+    // Each agent a task may choose now was accepted as it is, or matches the accepted no-place entry in a project's
+    // first own setting with no wider network. One taken away needs nothing.
+    if !choices_within(then, now) {
         return false;
     }
     // Nothing starts by itself now that did not when accepted. An acceptance from before there was intake had none.
@@ -691,7 +766,12 @@ pub fn status_of(last: Option<&Last>, f: &Facts) -> Value {
                 None if none_then.contains(&key) => Some(json!([])),
                 then => then.cloned(),
             };
-            if then.is_some_and(|then| then != current[key]) {
+            let differs = if key == "choices" {
+                !choices_within(&l.facts, f)
+            } else {
+                then.is_some_and(|then| then != current[key])
+            };
+            if differs {
                 changed.push(name.to_string());
             }
         }
