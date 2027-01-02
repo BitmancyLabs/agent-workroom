@@ -133,13 +133,14 @@ function UseFor({ org, workflow, asked, uses, giver, onClose }: {
   org: string; workflow: Listed | null; asked?: string; uses: UseQueryResult<ProjectWorkflow[]>; giver: (project: number) => string | undefined; onClose: () => void;
 }) {
   const [pick, setPick] = useState("");
+  const [missing, setMissing] = useState(false);
   const projects = uses.data ?? [];
   const which = useProjectsFor(org, workflow?.id, projects);
   const q = uses.data ? which : uses;
   const may = projects.filter((x) => which.data?.includes(x.id) || (which.data && String(x.id) === asked && x.workflow === workflow?.id));
-  const at = may.find((x) => String(x.id) === asked) ?? may[0];
+  const at = may.find((x) => String(x.id) === asked) ?? (may.length === 1 ? may[0] : undefined);
   const first = at ? String(at.id) : "";
-  useEffect(() => setPick(first), [workflow, first]);
+  useEffect(() => { setPick(first); setMissing(false); }, [workflow, first]);
   const p = may.find((x) => String(x.id) === pick);
   const gives = p && giver(p.id);
   // Named for this project, or none: what it gets without one of its own again.
@@ -149,15 +150,18 @@ function UseFor({ org, workflow, asked, uses, giver, onClose }: {
     if (r) onClose();
   };
   return (
-    <FormDialog id="wf-use" submitId="wf-use-go" open={workflow !== null} onOpenChange={(o) => !o && onClose()} onSubmit={() => { if (workflow) void use(workflow.id); }}
+    <FormDialog id="wf-use" submitId="wf-use-go" open={workflow !== null} onOpenChange={(o) => !o && onClose()} onSubmit={() => { if (!workflow) return; if (!p) { setMissing(may.length > 0); return; } void use(workflow.id); }}
       title={`Use ${workflow?.name ?? workflow?.id} for a project`} submit="Use it"
       description="New tasks of the project get it. Tasks made before keep the one they were made with."
       extra={p?.workflow ? <Button type="button" variant="ghost" className="mr-auto h-10 rounded-full px-4" onClick={() => void use("")}>{gives ? `Back to ${gives}’s workflow` : "Back to the default"}</Button> : null}>
       {q.isPending ? <LoadingRows rows={1} label="Reading which projects may use it" />
         : q.error ? <ErrorState title="Which projects may use it could not be read" body={(q.error as Error).message} onRetry={() => void q.refetch()} />
         : !may.length ? <p className="text-sm text-muted-foreground">No project here may use it now.</p>
-        : <Picker name="wf-use-project" label="Project" value={pick} onChange={setPick}
-            options={may.map((x) => ({ value: String(x.id), label: x.name, description: getsWords(x.gets) }))} />}
+        : <div className="grid gap-1.5">
+            <Picker name="wf-use-project" label="Project" value={pick} onChange={(v) => { setPick(v); setMissing(false); }}
+              options={may.map((x) => ({ value: String(x.id), label: x.name, description: getsWords(x.gets) }))} />
+            {missing ? <p id="wf-use-missing" role="alert" className="text-xs font-medium text-destructive">Choose the project first.</p> : null}
+          </div>}
     </FormDialog>
   );
 }

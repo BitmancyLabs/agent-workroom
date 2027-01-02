@@ -1,0 +1,9 @@
+{
+  "date": "2027-01-02",
+  "time": "04:53",
+  "kind": "improved",
+  "title": "New task and project settings show which workflow a task gets",
+  "body": "Once you have more than one workflow, project settings show which one new tasks get and New task lets you pick another, even without workspaces. Use for a project asks you to choose when you have several projects.",
+  "open": "workflows",
+  "moved": []
+}
