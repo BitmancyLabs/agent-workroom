@@ -182,6 +182,51 @@ fn a_code_is_made_and_deleted_only_with_the_password_and_the_newer_one_holds() {
     assert!(code == 401 && why.contains(NOT_IT));
 }
 
+/// Deleting the code says it is as it was when the file cannot go: a folder takes its place, and the answer says so.
+/// Where the file only goes, nothing is refused.
+#[test]
+fn deleting_a_backup_code_says_it_when_the_file_cannot_go() {
+    let at = now();
+    let (dir, s, _set) = on_the_disk("code-deleted");
+    make(&s, at);
+    let file = code_file(Some(&dir.join("config.toml"))).unwrap();
+    let steps = std::cell::RefCell::new(Vec::new());
+    let record = |step: Step| {
+        steps.borrow_mut().push(step);
+        if step == Step::Changed {
+            std::fs::remove_file(&file).unwrap();
+            std::fs::create_dir(&file).unwrap();
+        }
+        Ok(())
+    };
+    let (code, why) = s
+        .delete_backup_code(AT_HOME, right(), HERE, at, record)
+        .unwrap_err();
+    assert_eq!(code, 500);
+    assert!(why.contains("as it was"), "{why}");
+    assert_eq!(*steps.borrow(), [Step::Changed, Step::NotSaved]);
+    assert!(file.is_dir(), "the folder stands where the file was");
+
+    // Another folder: the file only goes, before the step is written down. Nothing is refused.
+    let (dir, s, _set) = on_the_disk("code-gone-first");
+    make(&s, at);
+    let file = code_file(Some(&dir.join("config.toml"))).unwrap();
+    let steps = std::cell::RefCell::new(Vec::new());
+    let record = |step: Step| {
+        steps.borrow_mut().push(step);
+        if step == Step::Changed {
+            std::fs::remove_file(&file).unwrap();
+        }
+        Ok(())
+    };
+    assert_eq!(
+        status(s.delete_backup_code(AT_HOME, right(), HERE, at, record)),
+        200
+    );
+    assert_eq!(*steps.borrow(), [Step::Changed]);
+    assert!(!file.exists());
+}
+
 #[test]
 fn with_no_password_there_is_nothing_to_make_a_code_for() {
     let (dir, settings) = settings("code-none");
