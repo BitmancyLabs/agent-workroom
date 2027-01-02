@@ -404,6 +404,7 @@ RULES = [
     (APP + "lib/accountSave.ts", "web-lib.mjs"),
     (APP + "lib/agentDraft.ts", "web-lib.mjs"),
     (APP + "lib/agentRuns.ts", "web-lib.mjs"),
+    (APP + "lib/searches.ts", "web-lib.mjs"),
     (APP + "lib/modelServer.ts", "web-lib.mjs"),
     (APP + "lib/acc*", "page:accounts page:local-models"),
     (APP + "lib/openSettings.ts", "page:settings-search page:tools"),

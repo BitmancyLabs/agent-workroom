@@ -10,6 +10,7 @@ import { allowedWords, capital, commandIn, local, lower1, plural, quoted, second
 import { cost } from "../lib/figures";
 import type { Mark } from "../lib/marks";
 import { plainWhy } from "../lib/plain";
+import { searchOf } from "../lib/searches";
 
 export type Ev = { id: number; kind: string; ts?: number; session_id?: string | null; task_id?: number | null; data?: any };
 
@@ -133,6 +134,8 @@ export function stepWords(name: string | undefined, input: any, kind?: string | 
   if (["Write", "Edit", "MultiEdit"].includes(name ?? "") && PLAN_FILE.test(String(i.file_path ?? ""))) {
     return name === "Write" ? { done: "Wrote its plan", doing: "writing its plan", cat: "plan" } : { done: "Updated its plan", doing: "updating its plan", cat: "plan" };
   }
+  // A search that goes through one of the person's accounts is a search of the web all the same (lib/searches.ts).
+  if (searchOf(name)) return { done: `Searched the web for ${quoted(i.query)}`, doing: "searching the web", cat: "web" };
   switch (name) {
     case "Read": return { done: `Read ${path}`, doing: `reading ${path}`, cat: "read", same: path };
     case "Write": return { done: `Wrote ${path}`, doing: `writing ${path}`, cat: "edit", same: path };
@@ -144,7 +147,6 @@ export function stepWords(name: string | undefined, input: any, kind?: string | 
     case "BashOutput": return { done: "Checked on a running command", doing: "checking on a command", cat: "run" };
     case "KillShell": case "KillBash": return { done: "Stopped a running command", doing: "stopping a command", cat: "run" };
     case "WebFetch": return { done: `Read ${i.url ?? "a web page"}`, doing: "reading a web page", cat: "web" };
-    case "WebSearch": return { done: `Searched the web for ${quoted(i.query)}`, doing: "searching the web", cat: "web" };
     case "TodoWrite": return { done: "Updated its to-do list", doing: "planning", cat: "plan" };
     case "Task": case "Agent": return { done: `Handed part of the work to a helper${i.description ? `: ${i.description}` : ""}`, doing: "working with a helper", cat: "other" };
     case "ExitPlanMode": return { done: "Asked to start work on its plan", doing: "starting work on its plan", cat: "plan" };
