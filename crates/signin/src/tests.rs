@@ -501,6 +501,166 @@ fn the_rules_and_the_known_differences_are_as_the_crate_says() {
     assert_eq!((TRIES_PER_MINUTE, TRIES_PER_HOUR_ALL), (5, 300));
 }
 
+/// The setup code is guessed no faster than a password, here too: the same count in a minute, and all addresses
+/// together in an hour.
+#[test]
+fn the_setup_code_is_guessed_no_faster_than_a_password() {
+    let (_dir, file) = settings("setup-guesses");
+    let s = SignIns::new(Some(file));
+    s.belongs_to(ADA);
+    let code = s.open_setup().unwrap();
+    let ask =
+        |from: &str, at: i64, code: &str| status(s.set_up(code, right(), from, at, || Ok(())));
+    for _ in 0..TRIES_PER_MINUTE {
+        assert_eq!(ask(HERE, T0, "guess"), 403);
+    }
+    assert_eq!(
+        ask(HERE, T0 + 59, &code),
+        429,
+        "a right code is not looked at"
+    );
+    assert!(s.in_setup(), "and the code is still waiting");
+    assert_eq!(
+        ask("192.0.2.2", T0, "guess"),
+        403,
+        "another address is not stopped by these guesses, its code is looked at"
+    );
+    assert_eq!(ask(HERE, T0 + 60, &code), 200);
+
+    let (_dir, file) = settings("setup-guesses-all");
+    let s = SignIns::new(Some(file));
+    s.belongs_to(ADA);
+    let code = s.open_setup().unwrap();
+    for i in 0..TRIES_PER_HOUR_ALL {
+        guess_a_code(&s, &format!("guesser-{i}"), T0);
+    }
+    let ask = |at: i64, code: &str| status(s.set_up(code, right(), HERE, at, || Ok(())));
+    assert_eq!(ask(T0 + 3599, &code), 429);
+    assert_eq!(ask(T0 + 3600, &code), 200);
+}
+
+/// Use is written down for the next start only once it moved a sign-in's end by an hour: before that, a restart
+/// keeps the end as it was, never later.
+#[test]
+fn use_is_kept_for_the_next_start_once_it_moved_the_end_by_an_hour() {
+    let (dir, s, set) = on_the_disk("kept-on-use");
+    let at = now();
+    let token = s.sign_in(right(), &set, HERE, at).unwrap();
+    let start_again = || {
+        let s = SignIns::new(Some(dir.join("config.toml")));
+        s.belongs_to(ADA);
+        s
+    };
+    assert!(s.used(&token, at + 3599));
+    let again = start_again();
+    assert!(
+        again.holds(&token, &set, at + 7 * DAY - 1),
+        "it was there before"
+    );
+    assert!(
+        !again.holds(&token, &set, at + 7 * DAY),
+        "use was not written down, so the end stands where it was"
+    );
+
+    assert!(s.used(&token, at + 3600), "now it is written down");
+    let again = start_again();
+    assert!(again.holds(&token, &set, at + 7 * DAY + 3599));
+    assert!(!again.holds(&token, &set, at + 7 * DAY + 3600));
+}
+
+/// In the last week before the 90 days are over the end stands still, and the last use is still kept for the next
+/// start once it moved by an hour.
+#[test]
+fn in_the_last_week_the_end_stands_still_and_the_last_use_is_kept_after_an_hour() {
+    let (dir, s, set) = on_the_disk("last-week");
+    let at = now();
+    let token = s.sign_in(right(), &set, HERE, at - 84 * DAY).unwrap();
+    for day in (6..=84).step_by(6) {
+        assert!(
+            s.used(&token, at - 84 * DAY + day as i64 * DAY),
+            "day {day}"
+        );
+    }
+    let start_again = || {
+        let s = SignIns::new(Some(dir.join("config.toml")));
+        s.belongs_to(ADA);
+        s
+    };
+    let only_used = |s: &SignIns| {
+        let shown = s.shown(AT_HOME, at).unwrap();
+        assert_eq!(shown.len(), 1);
+        shown[0].used
+    };
+    assert!(s.used(&token, at + 3599));
+    assert_eq!(only_used(&start_again()), at, "use was not written down");
+
+    assert!(s.used(&token, at + 3600));
+    let s = start_again();
+    assert_eq!(only_used(&s), at + 3600);
+    assert!(s.holds(&token, &set, at + 6 * DAY - 1));
+    assert!(!s.holds(&token, &set, at + 6 * DAY), "90 days are over");
+}
+
+/// A sign-in that ends at this very second is over: one begun when another ends leaves the ended one out of the
+/// file, and a line in the file that ends now is not read at a start a moment later.
+#[test]
+fn a_sign_in_that_ends_at_this_very_second_is_over() {
+    let (dir, s, set) = on_the_disk("ends-at-the-second");
+    let first = s.sign_in(right(), &set, HERE, T0).unwrap();
+    let _last = s.sign_in(right(), &set, HERE, T0 + 7 * DAY).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(dir.join("page-sessions"))
+            .unwrap()
+            .lines()
+            .count(),
+        1,
+        "the one that ended at this second is gone"
+    );
+    assert!(!s.holds(&first, &set, T0 + 7 * DAY));
+
+    let at = now();
+    let (token, under) = (made_up(), hex(&fingerprint(&set.hash)));
+    std::fs::write(
+        dir.join("page-sessions"),
+        format!("{} {at} {under} {at}\n", hex(&fingerprint(&token))),
+    )
+    .unwrap();
+    let s = SignIns::new(Some(dir.join("config.toml")));
+    s.belongs_to(ADA);
+    assert!(
+        !s.holds(&token, &set, at - 10),
+        "it ends at this very second, so it is over"
+    );
+}
+
+/// A line whose key is damaged is passed over, and the others are read: a short key, a long one, one not of ASCII,
+/// and a right one.
+#[test]
+fn a_line_whose_key_is_damaged_is_passed_over_and_the_others_are_read() {
+    let (dir, _s, set) = on_the_disk("damaged-keys");
+    let at = now();
+    let (end, under) = (at + DAY, hex(&fingerprint(&set.hash)));
+    let tokens = [made_up(), made_up(), made_up(), made_up()];
+    let keys: Vec<String> = tokens.iter().map(|t| hex(&fingerprint(t))).collect();
+    let lines = [
+        keys[0][..63].to_string(),
+        format!("{}ab", keys[1]),
+        format!("a{}b", "\u{e9}".repeat(31)),
+        keys[3].clone(),
+    ];
+    let file: String = lines
+        .iter()
+        .map(|key| format!("{key} {end} {under} {at}\n"))
+        .collect();
+    std::fs::write(dir.join("page-sessions"), file).unwrap();
+    let s = SignIns::new(Some(dir.join("config.toml")));
+    s.belongs_to(ADA);
+    for token in &tokens[..3] {
+        assert!(!s.holds(token, &set, at), "its line does not read");
+    }
+    assert!(s.holds(&tokens[3], &set, at), "the right one is read");
+}
+
 /// docs/remote.md names the same differences, by the numbers of the rules.
 #[test]
 fn the_guide_and_the_crate_name_the_same_differences() {
@@ -616,6 +776,19 @@ fn a_person_sees_where_they_are_signed_in_and_nothing_to_sign_in_with() {
     assert_eq!(status(s.shown(ben, at)), 403);
     assert_eq!(status(s.shown(ada("made up"), at)), 401);
     assert_eq!(status(s.shown(ada(""), at)), 401);
+}
+
+/// Of two sign-ins used at the same second, the one made later stands first in the list.
+#[test]
+fn of_two_sign_ins_used_at_one_second_the_later_one_stands_first() {
+    let (_dir, s, set) = on_the_disk("shown-same-second");
+    let at = now();
+    let earlier = s.sign_in(right(), &set, HERE, at - 2 * DAY).unwrap();
+    let later = s.sign_in(right(), &set, HERE, at - DAY).unwrap();
+    assert!(s.used(&earlier, at) && s.used(&later, at));
+    let shown = s.shown(AT_HOME, at).unwrap();
+    let made: Vec<i64> = shown.iter().map(|x| x.made).collect();
+    assert_eq!(made, [at - DAY, at - 2 * DAY]);
 }
 
 #[test]
@@ -821,6 +994,27 @@ fn a_new_password_that_cannot_be_saved_leaves_the_old_one() {
     assert_eq!(*steps.borrow(), [Step::Changed, Step::NotSaved]);
     assert_eq!(s.account().unwrap().unwrap().hash, set.hash);
     assert!(s.holds(&mine, &set, at));
+}
+
+/// A password is changed also where a folder stands in the place of the backup code's file: there is no code, so none
+/// is written, and the folder is not touched.
+#[test]
+fn a_password_changes_where_a_folder_stands_in_the_backup_code_s_place() {
+    let (dir, s, set) = on_the_disk("changed-under-folder");
+    let at = now();
+    let folder = dir.join("page-backup-code");
+    std::fs::create_dir(&folder).unwrap();
+    let newer = made_up();
+    let changed = s.change(AT_HOME, to(right(), &newer), at, ok_step).unwrap();
+    assert!(
+        changed.code.is_none(),
+        "there was none, and none is pushed on anybody"
+    );
+    assert!(folder.is_dir(), "the folder is not touched");
+    let now_set = s.account().unwrap().unwrap();
+    assert_eq!(status(s.sign_in(right(), &now_set, HERE, at)), 401);
+    assert_eq!(status(s.sign_in(&newer, &now_set, HERE, at)), 200);
+    assert_ne!(now_set.hash, set.hash);
 }
 
 /// Whoever holds a sign-in guesses no more often here than at the sign-in, and the tries of both are one count.
